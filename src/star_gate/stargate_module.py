@@ -5,7 +5,7 @@ import pandas as pd
 import re
 from .star.star_common import CIF
 from .star.star_tokenizer import tokenize
-from .star.star_parser import parser
+from .star.star_parser import parser, parse_star_blocks
 
 
 class Block:
@@ -313,8 +313,10 @@ class StarGate:
     """
     Create an empty StarGate consisting of a collection of DataBlock
     """
-    def __init__(self):
+    def __init__(self,format=None):
         self.db = {} # Dictionary of Block
+        # if schema == 'relion' then optimize parsing...
+        self.format = format
 
     @property
     def blocks(self):
@@ -392,15 +394,22 @@ class StarGate:
         return None
     
     def parseSTAR(self,txt):
-        # First Pass
-        tokens = tokenize(txt)
-        # Second Pass - Parse
-        blocks = parser(tokens)
-        for bid,b in blocks.items():
-            print('create block:',bid)
-            blck = Block(bid)
-            blck.from_dict(b)
-            self.add(blck)
+        if self.format == 'star':
+            # Fast parsing optimized for large STAR Files (e.g. RELION particles) using polars
+            # fast_parse(txt)
+            blocks = parse_star_blocks(txt)
+            print(blocks)
+        else:
+            # Two-pass parsing compatible with small STAR and mmCIF files
+            # First Pass
+            tokens = tokenize(txt)
+            # Second Pass - Parse
+            blocks = parser(tokens)
+            for bid,b in blocks.items():
+                print('create block:',bid)
+                blck = Block(bid)
+                blck.from_dict(b)
+                self.add(blck)
 
     def to_json(self):
         """
