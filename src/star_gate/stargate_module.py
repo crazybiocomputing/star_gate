@@ -1,7 +1,9 @@
+from collections import defaultdict
 from datetime import datetime
 import json
 import numpy as np
 import pandas as pd
+import polars as pl
 import re
 from .star.star_common import CIF
 from .star.star_tokenizer import tokenize
@@ -9,16 +11,16 @@ from .star.star_parser import parser, parse_star_blocks
 
 
 class Block:
-    def __init__(self,id='default',block_type='star'):
+    def __init__(self,id='default',block_format='star'):
         """
         Empty STAR|mmCIF Datablock
-        block_type: 'star' or 'cif'
+        block_format: 'star' or 'cif'
         """        
         # Init
-        if block_type in ['star','cif']:
-            self.type = block_type
+        if block_format in ['star','cif']:
+            self.format = block_format
         # private dict
-        self.db = {'db_id': id, 'db_type': block_type}
+        self.db = {'db_id': id, 'db_type': block_format}
         # internal structure of a (Data)Block is a dataframe only for STAR 
         self._df = None # Only for STAR file
         self._id = id
@@ -26,9 +28,9 @@ class Block:
         
     def from_dict(self,data):
         if data:
-            if self.type == 'star':
+            if self.format == 'star':
                 # Create the dataframe
-                self._df = self._dataframe(data,self.type)
+                self._df = self._dataframe(data,self.format)
             self.db = data
             # Get the table(s)
             for k in self.db.keys():
@@ -41,7 +43,35 @@ class Block:
                     self.db[k] = t
             self._id = data['db_id'] if 'db_id' in data else 'default'
             self._empty = False
-    
+
+    def from_polars(self,kv_data,table_data=None):
+        if kv_data:
+            self._df = {}
+            if self.format == 'star':
+                # key/value pairs stored as a Polars dataframe
+                self._df['kv'] = pl.DataFrame({'key': kv_data.keys(),'value': table_data.values()}))
+                # Get the polars dataframe table(s)
+                for id,t in enumerate(table_data):
+                    self._df[f"table_{id}"] = t
+                self._empty = False
+            else:
+                # for `cif` file, split the key/value pairs depending of cateogry and stored them as a Polars dataframe
+                grouped = defaultdict(dict)
+                for full_key, val in kv_data.items():
+                    category, _, attribute = full_key.partition(".")
+                    grouped[category][attribute] = val
+                    # Create Dataframe
+                    for cat, attrs in grouped.items():
+                        self._df[cat] = pl.DataFrame([attrs], strict=False)
+                        
+                # Do the same for the tables
+                for full_key, table in table_data.items():
+                    category, _, attribute = full_key.partition(".")
+                    table.rename({full_key: attribute})
+                    # Store Dataframe
+                    self._df[category] = table       
+                self._empty = False
+
     def is_empty(self):
         # Check if Block contains key/value and/or not-empty Table
         if self.db == None:
@@ -67,7 +97,7 @@ class Block:
     @property
     def df(self):
         if self._df is None:
-            self._df = self._dataframe(self.db,self.type)    
+            self._df = self._dataframe(self.db,self.format)    
         return self._df
     
     @property
@@ -92,7 +122,7 @@ class Block:
             self._empty = False
              
     def add(self,tdata,tname = 'table'):
-        if self.type == 'star' and tname != 'table':
+        if self.format == 'star' and tname != 'table':
             return 'ERROR: A table in a STAR file cannot have a name'
         if isinstance(tdata,Table):
             self.db[tname] = tdata
@@ -397,7 +427,13 @@ class StarGate:
         if self.format == 'star':
             # Fast parsing optimized for large STAR Files (e.g. RELION particles) using polars
             # fast_parse(txt)
+            # return a tuple (dict[kv],dict[table])
+            STAR_KV, STAR_LOOP= (0,1)
             blocks = parse_star_blocks(txt)
+            for block_id in blocks[STAR_KV].keys():
+                blck = Block(block_id)
+                blck.from_polars(blocks[STAR_KV][block_id],blocks[STAR_LOOP][block_id])
+                self.add(blck)
             print(blocks)
         else:
             # Two-pass parsing compatible with small STAR and mmCIF files

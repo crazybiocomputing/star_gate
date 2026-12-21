@@ -12,7 +12,6 @@ from .star_common import CIF
 
 #####################::: P A R S E R :::#####################
 
-
 #
 # Slow Parser mmcif and STAR files
 #
@@ -287,7 +286,7 @@ def parser(toks):
 # -----------------------------------------------
 #
 # Fast Parser using `polars`
-# Works with STAR file (no support of mmCIF)
+# Works with STAR file (partial support of mmCIF)
 #
 # -----------------------------------------------
 
@@ -302,15 +301,24 @@ def parse_number(token: str) -> int | float | str:
 
 
 def polars_type(token: str) -> int | float | str:
+    # 1. Integer check
+    if re.fullmatch(r"[+-]?\d+", token):
+        return pd.Int64Dtype()
+    
+    # 2. Float check (excluding "nan" / "inf" strings)
     try:
-        if re.fullmatch(r"[+-]?\d+", token):
-            return pd.Int64Dtype()
-        f32 = float(token)
-        return pd.Float32Dtype()
+        f = float(token)
+        if math.isfinite(f): 
+            return pd.Float32Dtype()
     except ValueError:
-        if token.lower() == "true" or token.lower == "false":
-            return pd.BooleanDtype()
-        return pd.StringDtype()
+        pass
+
+    # 3. Boolean check
+    if token.lower() in {"true", "false"}:
+        return pd.BooleanDtype()
+
+    # 4. Fallback to nullable String
+    return pd.StringDtype()
 
 def pandas_type(token: str) -> ExtensionDtype:
     # 1. Integer check
